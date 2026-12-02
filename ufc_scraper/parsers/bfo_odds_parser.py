@@ -4,7 +4,7 @@ import re
 from datetime import date, datetime
 
 from ..items import FightOddsItem
-from ..utils.matching import get_candidate_fights, log_unmatched_fights, match_fight, pick_by_date_and_name
+from ..utils.matching import DATE_TOLERANCE, get_candidate_fights, log_unmatched_fights, match_fight, pick_by_date_and_name
 
 logger = logging.getLogger(__name__)
 
@@ -140,8 +140,21 @@ def _parse_header_date(text: str | None, reference: date) -> date | None:
     return min(candidates, key=lambda d: abs(d - reference)) if candidates else None
 
 
+def _count_matching_fights(table, candidate_fights: list[dict]) -> int:
+    """Number of fights in the odds table whose fighters match a fight of the Supabase event."""
+    return sum(
+        1 for bfo_fight in _parse_fights(table)
+        if match_fight([(None, name) for name in bfo_fight["fighters"]], candidate_fights)
+    )
+
+
 def _find_event_table(response, event: dict):
-    """Returns (name, table) for the event's UFC odds table, matched by date with the name as a tiebreaker."""
+    """
+    Returns (name, table) for the event's UFC odds table.
+
+    Tables are matched by date with the name as a tiebreaker. If several tables are still in range,
+    e.g. a UFC BJJ event on the same weekend, the one sharing the most fights with the event is used.
+    """
     event_date = datetime.fromisoformat(event["datetime_utc"]).date()
     tables = []
 
@@ -159,6 +172,15 @@ def _find_event_table(response, event: dict):
         get_date=lambda t: t[1],
         get_name=lambda t: t[0].removesuffix(" Odds"),
     )
+    if not matched and candidate_count > 1:
+        candidate_fights = get_candidate_fights(event.get("fights") or [])
+        in_range = [t for t in tables if t[1] and abs(t[1] - event_date) <= DATE_TOLERANCE]
+        scored = sorted(((_count_matching_fights(t[2], candidate_fights), t) for t in in_range), key=lambda s: s[0], reverse=True)
+        logger.info(f"[ODDS PARSER] Several odds tables for event {event['event_id']}, matching fights: {[(t[0], score) for score, t in scored]}")
+
+        if scored[0][0] > 0 and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+            matched = scored[0][1]
+
     if not matched:
         logger.warning(f"[ODDS PARSER] No unique odds table for event {event['event_id']} ({candidate_count} candidates)")
         return None
