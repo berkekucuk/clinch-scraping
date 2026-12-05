@@ -85,8 +85,9 @@ def extract_fight_metadata_item(response, fight_id: str) -> FightItem:
             elif "ko.png" in src:
                 bonuses.append("KO")
 
-    ref_text = response.xpath("//i[contains(text(), 'Referee:')]/following-sibling::span/text()").get()
-    referee = ref_text.strip() if ref_text and ref_text.strip() else None
+    ref_item = response.xpath("//i[contains(@class, 'b-fight-details__text-item')][i[contains(text(), 'Referee:')]]")
+    ref_text = " ".join(" ".join(ref_item.xpath(".//text()").getall()).replace("Referee:", "").split())
+    referee = ref_text or None
 
     return FightItem(
         item_type="fight",
