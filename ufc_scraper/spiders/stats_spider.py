@@ -7,6 +7,7 @@ from ..parsers.ufcstats_match_parser import parse_upcoming_events, parse_event_f
 class StatsSpider(scrapy.Spider):
     name = "stats"
     allowed_domains = ["ufcstats.com"]
+    base_url = "https://www.ufcstats.com"
 
     def __init__(self, *args, **kwargs):
         super(StatsSpider, self).__init__(*args, **kwargs)
@@ -34,7 +35,7 @@ class StatsSpider(scrapy.Spider):
                 if not fight_id or not ufcstats_id:
                     continue
 
-                fight_url = f"http://ufcstats.com/fight-details/{ufcstats_id}"
+                fight_url = f"{self.base_url}/fight-details/{ufcstats_id}"
 
                 yield scrapy.Request(
                     url=fight_url,
@@ -66,7 +67,7 @@ class StatsSpider(scrapy.Spider):
                 if not fight_id or not ufcstats_id:
                     continue
 
-                fight_url = f"http://ufcstats.com/fight-details/{ufcstats_id}"
+                fight_url = f"{self.base_url}/fight-details/{ufcstats_id}"
                 yield scrapy.Request(
                     url=fight_url,
                     callback=parse_live_fight_details,
@@ -83,7 +84,7 @@ class StatsSpider(scrapy.Spider):
             self.logger.info(f"[STATS SPIDER] Matching UFCStats event IDs for {len(events)} upcoming events")
 
             yield scrapy.Request(
-                url="http://ufcstats.com/statistics/events/upcoming",
+                url=f"{self.base_url}/statistics/events/upcoming",
                 callback=parse_upcoming_events,
                 meta={"zyte_api": False},
                 cb_kwargs={"supabase_events": events}
@@ -106,7 +107,7 @@ class StatsSpider(scrapy.Spider):
 
             self.logger.info(f"[STATS SPIDER] Matching UFCStats fight IDs for next event: {event['event_id']}")
             yield scrapy.Request(
-                url=f"http://ufcstats.com/event-details/{event['ufcstats_id']}",
+                url=f"{self.base_url}/event-details/{event['ufcstats_id']}",
                 callback=parse_event_fights,
                 meta={"zyte_api": False},
                 cb_kwargs={"event_id": event["event_id"], "supabase_fights": fights}

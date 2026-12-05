@@ -72,11 +72,12 @@ def parse_event_fights(response, event_id: str, supabase_fights: list[dict]):
     """
     candidate_fights = get_candidate_fights(supabase_fights)
 
-    rows = response.css("tr.b-fight-details__table-row[data-link]")
+    # Fight rows link to the fight page via data-href (formerly data-link)
+    rows = response.css("tr.b-fight-details__table-row[data-href], tr.b-fight-details__table-row[data-link]")
     logger.info(f"[FIGHT MATCH] Event {event_id}: {len(rows)} fights on UFCStats, {len(candidate_fights)} in DB")
 
     for row in rows:
-        ufcstats_fight_id = _extract_id(row.attrib.get("data-link"))
+        ufcstats_fight_id = _extract_id(row.attrib.get("data-href") or row.attrib.get("data-link"))
         if not ufcstats_fight_id:
             continue
 

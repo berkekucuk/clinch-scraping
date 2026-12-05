@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import re
+from urllib.parse import urlsplit
 from curl_cffi import requests
 from scrapy.http import HtmlResponse
 
@@ -31,7 +32,9 @@ class UFCStatsImpersonateMiddleware:
             n += 1
 
         logger.debug(f"[UFCSTATS MIDDLEWARE] Solved PoW! Nonce: {nonce}, n: {n}")
-        r_post = self.session.post("http://ufcstats.com/__c", data={"nonce": nonce, "n": str(n)})
+        challenge_url = urlsplit(r1.url)
+        origin = f"{challenge_url.scheme}://{challenge_url.hostname}"
+        r_post = self.session.post(f"{origin}/__c", data={"nonce": nonce, "n": str(n)})
 
         if r_post.status_code in [200, 204]:
             self.cookie_solved = True
