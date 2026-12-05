@@ -4,14 +4,14 @@ import re
 from datetime import date, datetime
 
 from ..items import FightOddsItem
-from ..utils.matching import DATE_TOLERANCE, get_candidate_fights, log_unmatched_fights, match_fight, pick_by_date_and_name
+from ..utils.matching import DATE_TOLERANCE, get_candidate_fights, log_unmatched_fights, match_fight
 
 logger = logging.getLogger(__name__)
 
 METHOD_NAMES = {"TKO/KO": "KO/TKO", "submission": "SUB", "decision": "DEC"}
 PROP_PATTERN = re.compile(r"wins by (TKO/KO|submission|decision)(?: in round (\d))?$")
 
-SPORTSBOOKS = ("FanDuel", "Unibet", "BetRivers", "BetWay", "Caesars")
+SPORTSBOOKS = ("FanDuel", "Unibet", "BetRivers", "BetWay", "Caesars", "Kalshi", "Polymarket")
 
 
 def _moneyline_keys(book_odds: dict) -> list[tuple]:
@@ -140,23 +140,16 @@ def _parse_header_date(text: str | None, reference: date) -> date | None:
     return min(candidates, key=lambda d: abs(d - reference)) if candidates else None
 
 
-def _count_matching_fights(table, candidate_fights: list[dict]) -> int:
-    """Number of fights in the odds table whose fighters match a fight of the Supabase event."""
-    return sum(
-        1 for bfo_fight in _parse_fights(table)
-        if match_fight([(None, name) for name in bfo_fight["fighters"]], candidate_fights)
-    )
-
-
-def _find_event_table(response, event: dict):
+def _find_event_tables(response, event: dict, candidate_fights: list[dict]) -> list[tuple[str, dict, list[dict]]]:
     """
-    Returns (name, table) for the event's UFC odds table.
+    Returns (name, book_ids, fights) for every UFC odds table of the event.
 
-    Tables are matched by date with the name as a tiebreaker. If several tables are still in range,
-    e.g. a UFC BJJ event on the same weekend, the one sharing the most fights with the event is used.
+    A table belongs to the event if its date is within DATE_TOLERANCE of the event and at least one
+    of its fights matches a fight of the event. An event can be split into several tables (e.g. by
+    local date), and tables of other UFC events on the same weekend, such as UFC BJJ, share no fights.
     """
     event_date = datetime.fromisoformat(event["datetime_utc"]).date()
-    tables = []
+    tables, skipped = [], []
 
     for table in response.css("table.odds-table"):
         if not table.css("thead th[data-b]"):
@@ -164,29 +157,24 @@ def _find_event_table(response, event: dict):
 
         header = table.xpath("preceding::div[contains(@class, 'table-header')][1]")
         name = " ".join(header.css("h1 ::text").getall()).strip()
-        if name.startswith("UFC"):
-            tables.append((name, _parse_header_date(header.css(".table-header-date::text").get(), event_date), table))
+        table_date = _parse_header_date(header.css(".table-header-date::text").get(), event_date)
+        if not name.startswith("UFC") or not table_date or abs(table_date - event_date) > DATE_TOLERANCE:
+            continue
 
-    matched, candidate_count = pick_by_date_and_name(
-        tables, event_date, event.get("name"),
-        get_date=lambda t: t[1],
-        get_name=lambda t: t[0].removesuffix(" Odds"),
-    )
-    if not matched and candidate_count > 1:
-        candidate_fights = get_candidate_fights(event.get("fights") or [])
-        in_range = [t for t in tables if t[1] and abs(t[1] - event_date) <= DATE_TOLERANCE]
-        scored = sorted(((_count_matching_fights(t[2], candidate_fights), t) for t in in_range), key=lambda s: s[0], reverse=True)
-        logger.info(f"[ODDS PARSER] Several odds tables for event {event['event_id']}, matching fights: {[(t[0], score) for score, t in scored]}")
+        fights = _parse_fights(table)
+        matching = sum(1 for f in fights if match_fight([(None, n) for n in f["fighters"]], candidate_fights))
+        if matching:
+            book_ids = {_book_name(th): th.attrib["data-b"] for th in table.css("thead th[data-b]")}
+            tables.append((f"{name} ({table_date})", book_ids, fights))
+        else:
+            skipped.append(f"{name} ({table_date})")
 
-        if scored[0][0] > 0 and (len(scored) == 1 or scored[0][0] > scored[1][0]):
-            matched = scored[0][1]
+    if skipped:
+        logger.info(f"[ODDS PARSER] Skipped odds tables without fights of event {event['event_id']}: {skipped}")
+    if not tables:
+        logger.warning(f"[ODDS PARSER] No odds table found for event {event['event_id']}")
 
-    if not matched:
-        logger.warning(f"[ODDS PARSER] No unique odds table for event {event['event_id']} ({candidate_count} candidates)")
-        return None
-
-    name, _, table = matched
-    return name, table
+    return tables
 
 
 def parse_event_odds(response, event: dict):
@@ -195,49 +183,43 @@ def parse_event_odds(response, event: dict):
 
     Yields fight winner odds and method of victory odds (KO/TKO, SUB, DEC), overall and per round.
     """
-    found = _find_event_table(response, event)
-    if not found:
-        return
-
-    table_name, table = found
-    book_ids = {_book_name(th): th.attrib["data-b"] for th in table.css("thead th[data-b]")}
-    bfo_fights = _parse_fights(table)
-
     candidate_fights = get_candidate_fights(event.get("fights") or [])
-    logger.info(f"[ODDS PARSER] '{table_name}' -> event {event['event_id']}: {len(bfo_fights)} fights on BestFightOdds, {len(candidate_fights)} in DB")
 
-    for bfo_fight in bfo_fights:
-        fight_label = " vs ".join(bfo_fight["fighters"])
-        matched = match_fight([(None, name) for name in bfo_fight["fighters"]], candidate_fights)
+    for table_name, book_ids, bfo_fights in _find_event_tables(response, event, candidate_fights):
+        logger.info(f"[ODDS PARSER] '{table_name}' -> event {event['event_id']}: {len(bfo_fights)} fights on BestFightOdds, {len(candidate_fights)} unmatched in DB")
 
-        if not matched:
-            logger.warning(f"[ODDS PARSER] No unique DB match for '{fight_label}' in event {event['event_id']}")
-            continue
+        for bfo_fight in bfo_fights:
+            fight_label = " vs ".join(bfo_fight["fighters"])
+            matched = match_fight([(None, name) for name in bfo_fight["fighters"]], candidate_fights)
 
-        fight, sides = matched
-        candidate_fights.remove(fight)
+            if not matched:
+                logger.warning(f"[ODDS PARSER] No unique DB match for '{fight_label}' in event {event['event_id']}")
+                continue
 
-        picked = _pick_sportsbook(bfo_fight, book_ids)
-        if not picked:
-            logger.info(f"[ODDS PARSER] No odds yet for '{fight_label}'")
-            continue
+            fight, sides = matched
+            candidate_fights.remove(fight)
 
-        book, book_odds, markets = picked
-        if markets.keys() == {"moneyline"}:
-            logger.info(f"[ODDS PARSER] No method/round props yet for '{fight_label}', moneyline only ({book})")
+            picked = _pick_sportsbook(bfo_fight, book_ids)
+            if not picked:
+                logger.info(f"[ODDS PARSER] No odds yet for '{fight_label}'")
+                continue
 
-        # Decision is part of both the method and the round market, so keys are deduplicated
-        keys = dict.fromkeys(key for market_keys in markets.values() for key in market_keys)
+            book, book_odds, markets = picked
+            if markets.keys() == {"moneyline"}:
+                logger.info(f"[ODDS PARSER] No method/round props yet for '{fight_label}', moneyline only ({book})")
 
-        for side, method, round_number in keys:
-            yield FightOddsItem(
-                item_type="fight_odds",
-                fight_id=fight["fight_id"],
-                fighter_id=sides[side - 1]["fighter_id"],
-                method=method,
-                round=round_number,
-                odds_value=book_odds[(side, method, round_number)],
-                sportsbook=book,
-            )
+            # Decision is part of both the method and the round market, so keys are deduplicated
+            keys = dict.fromkeys(key for market_keys in markets.values() for key in market_keys)
+
+            for side, method, round_number in keys:
+                yield FightOddsItem(
+                    item_type="fight_odds",
+                    fight_id=fight["fight_id"],
+                    fighter_id=sides[side - 1]["fighter_id"],
+                    method=method,
+                    round=round_number,
+                    odds_value=book_odds[(side, method, round_number)],
+                    sportsbook=book,
+                )
 
     log_unmatched_fights("[ODDS PARSER]", "BestFightOdds", event["event_id"], candidate_fights)
