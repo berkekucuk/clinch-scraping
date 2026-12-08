@@ -31,14 +31,18 @@ class SupabaseManager:
             return None
 
         try:
-            response = await self.client.table(table_name).upsert(
-                data,
-                ignore_duplicates=ignore_duplicates,
-                on_conflict=on_conflict
-            ).execute()
+            groups: dict[frozenset, list[dict]] = {}
+            for row in data:
+                groups.setdefault(frozenset(row), []).append(row)
 
-            self.logger.debug(f"[{table_name.upper()}] Successfully upserted {len(data)} rows.")
-            return response
+            for rows in groups.values():
+                await self.client.table(table_name).upsert(
+                    rows,
+                    ignore_duplicates=ignore_duplicates,
+                    on_conflict=on_conflict
+                ).execute()
+
+            self.logger.debug(f"[{table_name.upper()}] Successfully upserted {len(data)} rows in {len(groups)} batches.")
 
         except Exception as e:
             self.logger.error(f"Error in bulk upsert for table '{table_name}': {e}")
@@ -79,6 +83,17 @@ class SupabaseManager:
 
         except Exception as e:
             self.logger.error(f"Failed to get upcoming events: {e}")
+            return []
+
+
+    async def get_fighters_with_missing_bio(self) -> list[dict]:
+        try:
+            response = await self.client.rpc("get_fighters_with_missing_bio").execute()
+            self.logger.info(f"Fetched {len(response.data or [])} upcoming fighters with missing bio fields")
+            return response.data or []
+
+        except Exception as e:
+            self.logger.error(f"Failed to get upcoming fighters with missing bio fields: {e}")
             return []
 
 

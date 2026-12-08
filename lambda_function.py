@@ -57,6 +57,16 @@ def handler(event, context):
                     except subprocess.CalledProcessError as e:
                         logger.error(f"[TASK:{task_type}] UFCStats {match_mode} failed: {e}")
 
+                # Retry bio fields the source did not have when upcoming fighters were first scraped.
+                try:
+                    subprocess.run([
+                        "scrapy", "crawl", "fighter",
+                        "-a", "mode=backfill",
+                        "--loglevel", "INFO"
+                    ], check=True)
+                except subprocess.CalledProcessError as e:
+                    logger.error(f"[TASK:{task_type}] Fighter bio backfill failed: {e}")
+
                 return {"statusCode": 200, "body": f"Scheduled task '{task_type}' completed"}
 
             # Live mode: scrapes a running event repeatedly until it is completed.
