@@ -111,13 +111,8 @@ def handler(event, context):
                     else:
                         logger.info(f"[TASK:{task_type}] All {EXTRA_RUNS} extra runs are done for event {event_id}. Marking event as Completed.")
 
-                        if not supabase.mark_event_completed(event_id):
+                        if not supabase.complete_event(event_id):
                             return {"statusCode": 200, "step_status": "IN_PROGRESS", "completed_runs": completed_runs}
-
-                        try:
-                            supabase.recalculate_event_fighters_stats(event_id)
-                        except Exception as e:
-                            logger.error(f"[TASK:{task_type}] Failed to recalculate career stats for event {event_id}: {e}")
 
                         return {"statusCode": 200, "step_status": "COMPLETED", "completed_runs": completed_runs}
                 else:

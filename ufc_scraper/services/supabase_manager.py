@@ -107,22 +107,19 @@ class SupabaseManager:
             return True
 
 
-    def mark_event_completed(self, event_id: str) -> bool:
+    def complete_event(self, event_id: str) -> bool:
         try:
-            response = self.sync_client.table("events") \
-                .update({"status": "Completed"}) \
-                .eq("event_id", event_id) \
-                .execute()
+            response = self.sync_client.rpc("complete_event", {"p_event_id": event_id}).execute()
 
-            if not response.data:
-                self.logger.error(f"No event row updated for {event_id}.")
+            if response.data is not True:
+                self.logger.error(f"Event {event_id} was not completed (missing or has unfinished fights).")
                 return False
 
-            self.logger.info(f"Marked event {event_id} as Completed.")
+            self.logger.info(f"Marked event {event_id} as Completed and recalculated career stats.")
             return True
 
         except Exception as e:
-            self.logger.error(f"Failed to mark event {event_id} as Completed: {e}")
+            self.logger.error(f"Failed to complete event {event_id}: {e}")
             return False
 
 
@@ -198,12 +195,3 @@ class SupabaseManager:
         except Exception as e:
             self.logger.error(f"Failed to get fights for event {event_id}: {e}")
             return []
-
-
-    def recalculate_event_fighters_stats(self, event_id: str) -> None:
-        try:
-            self.sync_client.rpc("recalculate_event_fighters_stats", {"p_event_id": event_id}).execute()
-            self.logger.info(f"Successfully recalculated career stats for all fighters in event: {event_id}")
-
-        except Exception as e:
-            self.logger.error(f"Failed to recalculate career stats for event {event_id}: {e}")
