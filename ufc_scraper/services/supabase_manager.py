@@ -49,20 +49,20 @@ class SupabaseManager:
             raise e
 
 
-    async def get_events_by_ids(self, event_ids: list):
+    async def get_existing_event_ids(self, event_ids: list[str]) -> set[str]:
         if not event_ids:
-            return {}
+            return set()
 
         try:
             response = await self.client.table("events")\
-                .select("*")\
+                .select("event_id")\
                 .in_("event_id", event_ids)\
                 .execute()
 
-            events_dict = {event["event_id"]: event for event in response.data}
+            existing_ids = {event["event_id"] for event in response.data}
 
-            self.logger.info(f"Fetched {len(events_dict)} events from {len(event_ids)} requested IDs")
-            return events_dict
+            self.logger.info(f"Found {len(existing_ids)} existing events from {len(event_ids)} requested IDs")
+            return existing_ids
 
         except Exception as e:
             self.logger.error(f"Failed to get events: {e}")

@@ -79,7 +79,7 @@ class SmartSpider(scrapy.Spider):
 
         if event_data_list:
             event_ids = [item["event_id"] for item in event_data_list]
-            existing_events = await self.supabase.get_events_by_ids(event_ids)
+            existing_event_ids = await self.supabase.get_existing_event_ids(event_ids)
 
             new_events = []
 
@@ -87,9 +87,7 @@ class SmartSpider(scrapy.Spider):
                 event_id = event_data["event_id"]
                 event_url = event_data["event_url"]
 
-                existing_event = existing_events.get(event_id)
-
-                if not existing_event:
+                if event_id not in existing_event_ids:
                     new_events.append((event_id, event_url))
                 else:
                     self.logger.debug(f"Event {event_id} already exists. Skipping.")
